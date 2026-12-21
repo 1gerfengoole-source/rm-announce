@@ -198,9 +198,19 @@ with sync_playwright() as p:
             raise RuntimeError("未取得答疑数据，保留原有记录")
 
         sample = captured[-1]
-        expected = sample["data"].get("total")
-        if not isinstance(expected, int) or expected <= 0:
-            raise RuntimeError("答疑总数异常")
+        def parse_total(data):
+            for key in ("total", "totalCount", "count", "totalNum"):
+                try:
+                    value = int(str(data.get(key)).strip())
+                except (TypeError, ValueError):
+                    continue
+                if value > 0:
+                    return value
+            return None
+        expected = parse_total(sample["data"])
+        if expected is None:
+            keys = ",".join(sorted(sample["data"].keys()))
+            raise RuntimeError(f"答疑总数异常，data字段: {keys}")
 
         # 使用网页实际成功请求的参数和当前浏览器会话。
         headers = {
@@ -238,7 +248,7 @@ with sync_playwright() as p:
             if (
                 result.get("code") != 0
                 or not isinstance(data, dict)
-                or data.get("total") != expected
+                or parse_total(data) != expected
             ):
                 raise RuntimeError(
                     "分页期间数据总数变化或接口异常，下次重试"
