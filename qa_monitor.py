@@ -87,8 +87,18 @@ def normalize(item):
     return str(item["applyId"]), record
 
 def fingerprint(record):
+    # 归一化后再判重：文本压缩空白，附件只比文件名，
+    # 避免数据源格式迁移导致旧答疑被当成更新重发。
+    normalized = {}
+    for name, value in record.items():
+        if name.endswith("_files"):
+            normalized[name] = sorted(
+                str(f.get("name") or "") for f in value
+            )
+        else:
+            normalized[name] = " ".join(str(value).split())
     raw = json.dumps(
-        record,
+        normalized,
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":")
@@ -280,17 +290,27 @@ with sync_playwright() as p:
 
 if STATE.exists():
     state = json.loads(STATE.read_text(encoding="utf-8"))
-    if state.get("schema_version") != 1:
+    if state.get("schema_version") not in (1, 2):
         raise RuntimeError("状态文件版本异常")
     if not isinstance(state.get("records"), dict):
         raise RuntimeError("状态文件结构异常")
 else:
-    state = {"schema_version": 1, "records": {}}
+    state = {"schema_version": 2, "records": {}}
 
 old_text = STATE.read_text(encoding="utf-8") if STATE.exists() else ""
 failures = 0
 
-if not STATE.exists():
+if STATE.exists() and state.get("schema_version") == 1:
+    # 指纹算法升级：静默重建基线，不重发历史答疑。
+    state = {
+        "schema_version": 2,
+        "records": {
+            aid: fingerprint(record)
+            for aid, record in records.items()
+        },
+    }
+    print(f"指纹算法升级，静默重建基线：{len(records)} 条，未发送")
+elif not STATE.exists():
     # 首次仅建立基线，不推送历史答疑。
     state["records"] = {
         aid: fingerprint(record)
